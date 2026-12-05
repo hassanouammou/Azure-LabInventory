@@ -1,0 +1,26 @@
+[Unit]
+Description=IT Lab Resource Management
+After=network.target
+
+[Service]
+Type=simple
+User=it-lab
+Group=it-lab
+WorkingDirectory=/opt/it-lab-resource-management/current
+Environment=NODE_ENV=production
+Environment=HOST=127.0.0.1
+Environment=PORT=3000
+Environment=SQLITE_PATH=/var/lib/it-lab-resource-management/labinventory.db
+EnvironmentFile=-/etc/it-lab-resource-management.env
+ExecStart=/usr/local/bin/node /opt/it-lab-resource-management/current/backend/server.js
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/it-lab-resource-management
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

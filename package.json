@@ -1,15 +1,15 @@
 {
-  "name": "azure-labinventory",
+  "name": "it-lab-resource-management",
   "version": "1.0.0",
   "private": true,
-  "description": "REST API for the Azure LabInventory application",
-  "main": "server.js",
+  "description": "REST API for the it-lab-resource-management laboratory equipment inventory application",
+  "main": "backend/server.js",
   "scripts": {
-    "start": "node server.js",
+    "start": "node backend/server.js",
     "test": "node --test"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22.13.0"
   },
   "dependencies": {
     "express": "^4.21.2"

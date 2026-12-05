@@ -2,7 +2,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { DatabaseSync } = require("node:sqlite");
 
-const SCHEMA_PATH = path.join(__dirname, "..", "sql", "schema.sqlite.sql");
+const SCHEMA_PATH = path.join(__dirname, "schema.sql");
 
 function createSqliteRepository(dbPath) {
   const target = dbPath || process.env.SQLITE_PATH || path.join(__dirname, "..", "data", "labinventory.db");

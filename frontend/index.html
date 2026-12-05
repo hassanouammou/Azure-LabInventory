@@ -2,8 +2,14 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>LabStock · Equipment inventory</title>
+<title>it-lab-resource-management · Equipment inventory</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="icon" href="/logos/favicon.svg?v=white-1" type="image/svg+xml">
+<link rel="alternate icon" href="/logos/favicon.ico?v=white-1">
+<link rel="apple-touch-icon" href="/logos/logo-256.png">
+<meta property="og:title" content="IT Lab Resource Management">
+<meta property="og:description" content="Manage laboratory equipment, availability and status history.">
+<meta property="og:image" content="/logos/social-preview.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@500;700&family=Figtree:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
@@ -19,10 +25,12 @@ h1,h2,.num{font-family:"Bricolage Grotesque",Figtree,sans-serif}
 button,input,select,textarea{font:inherit;color:inherit}
 :focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 .wrap{max-width:1120px;margin:0 auto;padding:20px 16px 60px}
+.brand-icon{width:52px;height:52px;flex:none;padding:4px;background:#fff;border-radius:8px}
 header{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:20px}
 h1{font-size:26px;margin:0;letter-spacing:-.02em;flex:1}
 h1 small{display:block;font:400 13px Figtree;color:var(--mute);letter-spacing:0}
 .btn{border:1px solid var(--line);background:var(--surf);padding:8px 14px;border-radius:8px;cursor:pointer;font-weight:500}
+button:disabled{opacity:.55;cursor:wait}
 .btn:hover{border-color:var(--acc)}
 .btn.pri{background:var(--acc);color:var(--acc-ink);border-color:var(--acc)}
 .btn.sm{padding:4px 10px;font-size:13px}
@@ -74,10 +82,12 @@ dialog h2{margin:0 0 14px;font-size:20px}
 <body>
 <div class="wrap">
 <header>
-  <h1>LabStock<small>Equipment inventory · shared lab database</small></h1>
-  <button class="btn" id="exp">Export CSV</button>
+  <img class="brand-icon" src="/logos/logo-icon.svg" alt="" width="52" height="52">
+  <h1>it-lab-resource-management<small>Equipment inventory · shared lab database</small></h1>
+  <button class="btn" id="refresh">Refresh</button>
+  <button class="btn" id="exp" disabled>Export CSV</button>
   <button class="btn" id="theme" aria-label="Toggle theme">Theme</button>
-  <button class="btn pri" id="add">Add equipment</button>
+  <button class="btn pri" id="add" disabled>Add equipment</button>
 </header>
 
 <section class="pipe" aria-label="Status overview">
@@ -121,58 +131,51 @@ dialog h2{margin:0 0 14px;font-size:20px}
 <div class="toast" id="toast" role="status"></div>
 
 <script>
-/* ---------- Config ----------
-   Set API_BASE to your App Service URL (e.g. "/api") to use the Azure SQL backend.
-   Expected REST contract:
-   GET    {API_BASE}/equipment            -> [{id,name,category,serial,location,status,notes,updated,history:[{status,at}]}]
-   POST   {API_BASE}/equipment            -> created item
-   PATCH  {API_BASE}/equipment/:id        -> {status} returns updated item
-   DELETE {API_BASE}/equipment/:id
-   Left empty, the app runs in demo mode and keeps data in this browser. */
-const API_BASE = "";
+/* ---------- Config ---------- */
+const API_BASE = "/api";
 const STATUS = {available:{l:"Available",c:"--ok"},in_use:{l:"In use",c:"--use"},maintenance:{l:"Maintenance",c:"--mnt"},out:{l:"Out of service",c:"--off"}};
 const CATS = ["Measurement","Computing","Optics","Chemistry","Safety","Other"];
-const KEY = "labstock.v1";
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const col = k => `var(${STATUS[k].c})`;
 const ago = t => { const m = Math.round((Date.now()-t)/6e4); return m<1?"just now":m<60?m+" min ago":m<1440?Math.round(m/60)+" h ago":Math.round(m/1440)+" d ago"; };
 
 /* ---------- Data layer ---------- */
-const now = Date.now(), D = 864e5;
-const seed = [
- ["Oscilloscope Rigol DS1054Z","Measurement","SN-1042","B204","available",2],
- ["Raspberry Pi 5 kit (x4)","Computing","SN-2210","B101","in_use",1],
- ["Spectrometer Ocean FX","Optics","SN-3087","C012","maintenance",5],
- ["Fume hood sensor","Safety","SN-4410","C020","out",9],
- ["Digital multimeter Fluke 87V","Measurement","SN-1190","B204","available",3],
- ["GPU workstation RTX 4080","Computing","SN-2301","B110","in_use",0.2],
- ["Analytical balance Mettler","Chemistry","SN-5503","C018","available",12]
-].map((r,i)=>({id:i+1,name:r[0],category:r[1],serial:r[2],location:r[3],status:r[4],notes:"",updated:now-r[5]*D,history:[{status:r[4],at:now-r[5]*D}]}));
+async function apiRequest(url, options){
+  const response = await fetch(url, options);
+  if(!response.ok){
+    const body = await response.json().catch(()=>({}));
+    throw new Error(body.details ? Object.values(body.details).join(" ") : body.error || "Request failed. Please try again.");
+  }
+  return response.status === 204 ? null : response.json();
+}
 
 const Store = {
-  mode:"demo",
+  mode:"loading",
   async list(){
-    if(API_BASE){ try{ const r=await fetch(API_BASE+"/equipment"); if(!r.ok) throw 0; this.mode="api"; return await r.json(); }catch(e){} }
-    this.mode="demo";
-    try{ const s=localStorage.getItem(KEY); if(s) return JSON.parse(s); }catch(e){}
-    return structuredClone(seed);
+    const data=await apiRequest(API_BASE+"/equipment");
+    this.mode="api";
+    return data;
   },
-  save(){ if(this.mode==="demo"){ try{ localStorage.setItem(KEY,JSON.stringify(items)); }catch(e){} } },
-  async create(o){
-    if(this.mode==="api"){ const r=await fetch(API_BASE+"/equipment",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(o)}); return r.json(); }
-    const t=Date.now(); return {...o,id:Math.max(0,...items.map(i=>i.id))+1,updated:t,history:[{status:o.status,at:t}]};
+  create(o){
+    if(this.mode!=="api") throw new Error("Inventory is not connected. Refresh and try again.");
+    return apiRequest(API_BASE+"/equipment",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(o)});
   },
-  async setStatus(it,st){
-    if(this.mode==="api"){ const r=await fetch(`${API_BASE}/equipment/${it.id}`,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({status:st})}); return r.json(); }
-    const t=Date.now(); return {...it,status:st,updated:t,history:[...it.history,{status:st,at:t}]};
+  setStatus(it,st){
+    if(this.mode!=="api") throw new Error("Inventory is not connected. Refresh and try again.");
+    return apiRequest(`${API_BASE}/equipment/${it.id}`,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({status:st})});
   }
 };
 
 /* ---------- State & render ---------- */
+let pendingWrite=false;
 let items=[], f={q:"",cat:"all",st:"all"}, sort={k:"name",dir:1};
 
 function render(){
+  const ready=Store.mode==="api";
+  $("#add").disabled=!ready||pendingWrite;
+  $("#exp").disabled=!ready;
+  $("#refresh").disabled=Store.mode==="loading"||pendingWrite;
   const total=items.length, cnt=k=>items.filter(i=>i.status===k).length;
   $("#total").textContent=total;
   $("#ready").textContent = total ? Math.round(cnt("available")/total*100)+"% available right now" : "";
@@ -180,20 +183,22 @@ function render(){
   $("#legend").innerHTML = Object.keys(STATUS).map(k=>`<button class="lg" data-st="${k}" aria-pressed="${f.st===k}"><span class="dot" style="background:${col(k)}"></span>${STATUS[k].l}<b>${cnt(k)}</b></button>`).join("");
   const q=f.q.toLowerCase();
   const rows=items.filter(i=>(f.st==="all"||i.status===f.st)&&(f.cat==="all"||i.category===f.cat)&&(!q||[i.name,i.serial,i.location].join(" ").toLowerCase().includes(q)))
-    .sort((a,b)=>(a[sort.k]>b[sort.k]?1:-1)*sort.dir);
+    .sort((a,b)=>(a[sort.k]===b[sort.k]?0:a[sort.k]>b[sort.k]?1:-1)*sort.dir);
   $("#empty").hidden=rows.length>0;
   $("#rows").innerHTML=rows.map(i=>`<tr>
     <td><button class="name" data-info="${i.id}">${esc(i.name)}</button><div class="sub">${esc(i.serial||"No serial")}</div></td>
     <td>${esc(i.category)}</td><td>${esc(i.location||"—")}</td><td class="sub">${ago(i.updated)}</td>
-    <td><div class="seg" role="group" aria-label="Status of ${esc(i.name)}">${Object.keys(STATUS).map(k=>`<button data-id="${i.id}" data-set="${k}" aria-pressed="${i.status===k}" ${i.status===k?`style="background:${col(k)}"`:""}>${STATUS[k].l}</button>`).join("")}</div></td></tr>`).join("");
-  $("#conn").textContent = Store.mode==="api" ? "Connected to Azure SQL Database through the app API." : "Demo mode: data is kept in this browser. Set API_BASE to connect the Azure SQL backend.";
+    <td><div class="seg" role="group" aria-label="Status of ${esc(i.name)}">${Object.keys(STATUS).map(k=>`<button ${pendingWrite||!ready?"disabled":""} data-id="${i.id}" data-set="${k}" aria-pressed="${i.status===k}" ${i.status===k?`style="background:${col(k)}"`:""}>${STATUS[k].l}</button>`).join("")}</div></td></tr>`).join("");
+  $("#conn").textContent = Store.mode==="api" ? "Connected to the shared SQLite inventory." : Store.mode==="loading" ? "Loading inventory�" : "Inventory unavailable. Check the server and click Refresh.";
 }
 function toast(m){ const t=$("#toast"); t.textContent=m; t.classList.add("on"); clearTimeout(toast.h); toast.h=setTimeout(()=>t.classList.remove("on"),2200); }
 
 async function changeStatus(id,st){
-  const i=items.findIndex(x=>x.id==id); if(i<0||items[i].status===st) return;
-  try{ items[i]=await Store.setStatus(items[i],st); Store.save(); render(); toast(`${items[i].name} → ${STATUS[st].l}`); }
-  catch(e){ toast("Could not update status. Check the connection and try again."); }
+  const i=items.findIndex(x=>x.id==id); if(Store.mode!=="api"||pendingWrite||i<0||items[i].status===st) return;
+  pendingWrite=true; render();
+  try{ items[i]=await Store.setStatus(items[i],st); render(); toast(`${items[i].name} → ${STATUS[st].l}`); }
+  catch(e){ toast(e.message); }
+  finally{ pendingWrite=false; render(); }
 }
 function showInfo(id){
   const it=items.find(x=>x.id==id); if(!it) return;
@@ -205,7 +210,9 @@ function showInfo(id){
    <div class="acts"><button class="btn" id="del">Delete item</button><button class="btn pri" id="close">Close</button></div>`;
   $("#close").onclick=()=>$("#dlgInfo").close();
   $("#del").onclick=async()=>{ if(!confirm(`Delete "${it.name}" from the inventory?`)) return;
-    try{ if(Store.mode==="api") await fetch(`${API_BASE}/equipment/${it.id}`,{method:"DELETE"}); items=items.filter(x=>x.id!==it.id); Store.save(); render(); $("#dlgInfo").close(); toast("Equipment deleted"); }catch(e){ toast("Could not delete the item."); } };
+    if(pendingWrite||Store.mode!=="api") return;
+    pendingWrite=true; $("#del").disabled=true; render();
+    try{ await apiRequest(`${API_BASE}/equipment/${it.id}`,{method:"DELETE"}); items=items.filter(x=>x.id!==it.id); render(); $("#dlgInfo").close(); toast("Equipment deleted"); }catch(e){ toast(e.message); }finally{ pendingWrite=false; $("#del").disabled=false; render(); } };
   $("#dlgInfo").showModal();
 }
 
@@ -223,17 +230,20 @@ $("#add").onclick=()=>{ $("#form").reset(); $("#eName").textContent=""; $("#dlgA
 $("#cancel").onclick=()=>$("#dlgAdd").close();
 $("#form").onsubmit=async e=>{
   e.preventDefault();
+  if(pendingWrite) return;
   const name=$("#fName").value.trim();
   if(!name){ $("#eName").textContent="Enter a name so the item can be found later."; return; }
+  pendingWrite=true; $("#form button[type=submit]").disabled=true; render();
   try{
     const it=await Store.create({name,category:$("#fCat").value,serial:$("#fSn").value.trim(),location:$("#fLoc").value.trim(),status:$("#fSt").value,notes:$("#fNote").value.trim()});
-    items.unshift(it); Store.save(); render(); $("#dlgAdd").close(); toast(`${name} added`);
-  }catch(err){ toast("Could not save the item. Try again."); }
+    items.unshift(it); render(); $("#dlgAdd").close(); toast(`${name} added`);
+  }catch(err){ toast(err.message); }
+  finally{ pendingWrite=false; $("#form button[type=submit]").disabled=false; render(); }
 };
 $("#exp").onclick=()=>{
   const h=["name","category","serial","location","status","updated"];
   const csv=[h.join(","),...items.map(i=>h.map(k=>`"${String(k==="updated"?new Date(i[k]).toISOString():k==="status"?STATUS[i[k]].l:i[k]).replace(/"/g,'""')}"`).join(","))].join("\n");
-  const a=document.createElement("a"); a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv"})); a.download="inventory.csv"; a.click(); toast("Inventory exported");
+  const a=document.createElement("a"); a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8"})); a.download="inventory.csv"; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),0); toast("Inventory exported");
 };
 $("#theme").onclick=()=>{ const r=document.documentElement, dark=getComputedStyle(r).colorScheme.includes("dark")||r.dataset.theme==="dark"; r.dataset.theme=dark?"light":"dark"; };
 
@@ -241,7 +251,15 @@ $("#theme").onclick=()=>{ const r=document.documentElement, dark=getComputedStyl
 $("#cat").innerHTML='<option value="all">All categories</option>'+CATS.map(c=>`<option>${c}</option>`).join("");
 $("#fCat").innerHTML=CATS.map(c=>`<option>${c}</option>`).join("");
 $("#fSt").innerHTML=Object.keys(STATUS).map(k=>`<option value="${k}">${STATUS[k].l}</option>`).join("");
-Store.list().then(l=>{items=l;render();});
+async function loadInventory(){
+  if(pendingWrite) return;
+  Store.mode="loading"; render();
+  try{ items=await Store.list(); }
+  catch(e){ Store.mode="offline"; toast("Could not load inventory. Check the server and click Refresh."); }
+  render();
+}
+$("#refresh").onclick=loadInventory;
+loadInventory();
 </script>
 </body>
 </html>
